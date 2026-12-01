@@ -78,10 +78,33 @@ final class ErrorHandlerTest extends TestCase
         $method = new ReflectionMethod(ErrorHandler::class, 'LinkBody');
         $body = $method->invoke(null, '123.456', 'https://example.com/error?hash=' . self::HASH, $args);
 
-        self::assertStringContainsString('Error: 123.456', $body);
+        self::assertStringContainsString('123.456', $body);
         self::assertStringContainsString('RuntimeException: Access denied using password [DB_PASSWORD]', $body);
-        self::assertStringContainsString('Details: https://example.com/error?hash=' . self::HASH, $body);
+        self::assertStringContainsString('href="https://example.com/error?hash=' . self::HASH . '"', $body);
+        self::assertStringContainsString('View Error Details', $body);
         self::assertStringNotContainsString('hunter2secret', $body);
         self::assertStringNotContainsString('backtrace', $body);
+    }
+
+    public function testLinkBodyEscapesHtml(): void
+    {
+        $args = ErrorHandler::Redact(['Exception', [new \RuntimeException('Bad <script>alert(1)</script> & "quotes"')]], []);
+
+        $method = new ReflectionMethod(ErrorHandler::class, 'LinkBody');
+        $body = $method->invoke(null, '123.456', 'https://example.com/error?hash=' . self::HASH, $args);
+
+        self::assertStringNotContainsString('<script>', $body);
+        self::assertStringContainsString('Bad &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;quotes&quot;', $body);
+    }
+
+    public function testLinkBodyShowsWhereSeparately(): void
+    {
+        $args = ErrorHandler::Redact(['Exception', [new \RuntimeException('boom')]], []);
+
+        $method = new ReflectionMethod(ErrorHandler::class, 'LinkBody');
+        $body = $method->invoke(null, '123.456', 'https://example.com/error?hash=' . self::HASH, $args);
+
+        self::assertStringContainsString('RuntimeException: boom<', $body); // message on its own, no "(file:line)" tail
+        self::assertStringContainsString(htmlspecialchars(__FILE__) . ':', $body);
     }
 }
