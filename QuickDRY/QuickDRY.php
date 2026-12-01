@@ -5,8 +5,7 @@ declare(strict_types=1);
 // Loaded automatically by Composer (autoload.files); classes are PSR-4 autoloaded.
 
 use JetBrains\PhpStorm\NoReturn;
-use QuickDRY\Utilities\DataFolder;
-use QuickDRY\Utilities\Mailer;
+use QuickDRY\Utilities\ErrorHandler;
 use QuickDRY\Utilities\Metrics;
 use QuickDRY\Web\BrowserOS;
 use Composer\InstalledVersions;
@@ -39,233 +38,56 @@ use Composer\InstalledVersions;
 })();
 
 
+/*
+ * Error reporting. These are short names for QuickDRY\Utilities\ErrorHandler,
+ * which documents what happens to an error (log file, email, screen) and
+ * the constants that control it.
+ */
+
 /**
- * @param ...$args
- * @return void
+ * Report an exception or unexpected error and stop.
+ * @see ErrorHandler::Exception()
  */
 #[NoReturn]
 function Exception(...$args): void
 {
-    Debug('Exception', $args);
+    ErrorHandler::Exception(...$args);
 }
 
 /**
- * @param ...$args
- * @return void
+ * Report values while testing and stop.
+ * @see ErrorHandler::Testing()
  */
 #[NoReturn]
 function Testing(...$args): void
 {
-    Debug('Testing', $args);
+    ErrorHandler::Testing(...$args);
 }
 
 /**
- * @param ...$args
+ * Report the given values and stop.
+ * @see ErrorHandler::Report()
  */
 #[NoReturn]
 function Debug(...$args): void
 {
-    $secrets   = DebugSecretValues();
-    $cleanArgs = DebugRedact($args, $secrets);
-    $backtrace = DebugRedact(debug_backtrace(), $secrets);
-
-    $code = time() . '.' . rand(0, 1000000);
-    $data = json_encode([
-        'server'    => DebugRedact($_SERVER ?? null, $secrets),
-        'session'   => DebugRedact($_SESSION ?? null, $secrets),
-        'data'      => $cleanArgs,
-        'backtrace' => $backtrace,
-    ], JSON_PRETTY_PRINT | JSON_PARTIAL_OUTPUT_ON_ERROR);
-
-    try {
-        file_put_contents(DataFolder::File('logs/' . $code . '.txt'), $data);
-    } catch (\RuntimeException $e) {
-        // DATA_FOLDER isn't usable, so the error can't be written there.
-        // Don't lose it: send both the configuration problem and the
-        // original error to PHP's own error log.
-        error_log('QuickDRY: ' . $e->getMessage());
-        error_log('QuickDRY error ' . $code . ': ' . $data);
-    }
-
-    if (defined('SEND_DEBUG_EMAILS') && SEND_DEBUG_EMAILS) {
-        if(!defined('SMTP_DEBUG_EMAIL') || !SMTP_DEBUG_EMAIL) {
-            exit('SMTP_DEBUG_EMAIL not set');
-        }
-        $email = Mailer::Queue(
-            (string)SMTP_DEBUG_EMAIL,
-            (string)SMTP_DEBUG_EMAIL,
-            defined('JS_ERROR') && JS_ERROR ? 'JS Error' : 'PHP Error',
-            (string)$data
-        );
-        try {
-            $email->Send();
-        } catch (Exception $e) {
-            exit($e->getMessage());
-        }
-    }
-
-    if (!defined('CONST_OUTPUT_ERRORS') || !CONST_OUTPUT_ERRORS) {
-        if (function_exists('post_debug_handler')) {
-            post_debug_handler();
-        }
-        exit('<p>An Error Occurred: ' . $code . '</p>');
-    }
-
-    dd(['data' => $cleanArgs, 'backtrace' => $backtrace]);
+    ErrorHandler::Report(...$args);
 }
 
 /**
- * Map of [constant value => "[CONSTANT_NAME]"] for every user-defined
- * string constant worth hiding.
- *
- * To keep more constants readable in error logs, define DEBUG_REDACT_SKIP
- * in your env.php as an array (or comma-separated string) of constant
- * names. A name ending in '*' matches every constant with that prefix:
- *
- *   const DEBUG_REDACT_SKIP = ['SESSION_NAME', 'JS_VERSION', 'APP_*'];
- *
- * ['*'] skips every constant, i.e. turns redaction off.
+ * @see ErrorHandler::SecretValues()
  */
 function DebugSecretValues(): array
 {
-    // Constants that are safe to show (and would just add noise if redacted)
-    $skip = [
-        'DATA_FOLDER', 'SEND_DEBUG_EMAILS', 'CONST_OUTPUT_ERRORS', 'JS_ERROR', 'QUICKDRY_PROJECT_ROOT',
-        'DEBUG_REDACT_SKIP',
-        // Defined by Web from the current request. They're already visible in
-        // $_SERVER, and redacting them turns every route, class name and file
-        // path in the log into "pages\[CURRENT_PAGE_NAME]" and "[BASE_URL]/signin".
-        'HTTP_HOST', 'BASE_URL', 'FULL_URL', 'URL_DOMAIN', 'COOKIE_DOMAIN', 'DOC_ROOT_PATH',
-        'CURRENT_PAGE', 'CURRENT_PAGE_NAME', 'SORT_BY', 'SORT_DIR',
-    ];
-
-    // QuickDRY's own constants (defined in this file). Their values are common
-    // words like 'POST', 'JSON' or 'Letter', so "redacting" them mangles
-    // the request data and messages instead of hiding anything.
-    $skipPrefixes = ['PDF_PAGE_', 'REQUEST_VERB_', 'REQUEST_EXPORT_', 'SELECT_'];
-
-    // App-defined exclusions
-    if (defined('DEBUG_REDACT_SKIP')) {
-        $extra = constant('DEBUG_REDACT_SKIP');
-        if (is_string($extra)) {
-            $extra = explode(',', $extra);
-        }
-        foreach ((array)$extra as $name) {
-            $name = trim((string)$name);
-            if ($name === '') {
-                continue;
-            }
-            if (str_ends_with($name, '*')) {
-                $skipPrefixes[] = substr($name, 0, -1);
-            } else {
-                $skip[] = $name;
-            }
-        }
-    }
-
-    $secrets = [];
-    foreach (get_defined_constants(true)['user'] ?? [] as $name => $value) {
-        if (in_array($name, $skip, true)) {
-            continue;
-        }
-        foreach ($skipPrefixes as $prefix) {
-            if (str_starts_with($name, $prefix)) {
-                continue 2;
-            }
-        }
-        // Skip bools/ints and very short strings ("1", "on", "") —
-        // redacting those would mangle half the output.
-        if (!is_string($value) || strlen($value) < 4) {
-            continue;
-        }
-        $secrets[$value] = '[' . $name . ']';
-    }
-
-    return $secrets;
+    return ErrorHandler::SecretValues();
 }
 
 /**
- * Recursively replace any secret values found in strings (and string keys).
- *
- * The result is plain arrays/scalars, safe to json_encode:
- *  - Throwables keep class, message, code, file, line, trace and previous
- *  - other objects keep ALL properties, including protected/private ones
- *    (models keep their data in protected properties)
- *  - closures, enums and resources are replaced with a short description
- *  - anything nested deeper than 10 levels becomes '[max depth]'
- *    (this also stops circular object graphs)
+ * @see ErrorHandler::Redact()
  */
 function DebugRedact(mixed $value, array $secrets, int $depth = 0): mixed
 {
-    if ($depth > 10) {
-        return '[max depth]';
-    }
-
-    if (is_string($value)) {
-        // strtr with an array tries the longest keys first, so overlapping values are handled
-        return $secrets ? strtr($value, $secrets) : $value;
-    }
-
-    if (is_array($value)) {
-        $out = [];
-        foreach ($value as $k => $v) {
-            $key = is_string($k) && $secrets ? strtr($k, $secrets) : $k;
-            $out[$key] = DebugRedact($v, $secrets, $depth + 1);
-        }
-        return $out;
-    }
-
-    if (is_object($value)) {
-        if ($value instanceof Closure) {
-            return '[Closure]';
-        }
-
-        if ($value instanceof UnitEnum) {
-            return get_class($value) . '::' . $value->name;
-        }
-
-        if ($value instanceof Throwable) {
-            // Exceptions have no public properties; without this they'd come out empty
-            $previous = $value->getPrevious();
-            return [
-                '__class'  => get_class($value),
-                'message'  => DebugRedact($value->getMessage(), $secrets, $depth + 1),
-                'code'     => $value->getCode(),
-                'file'     => DebugRedact($value->getFile(), $secrets, $depth + 1),
-                'line'     => $value->getLine(),
-                'trace'    => DebugRedact($value->getTrace(), $secrets, $depth + 1),
-                'previous' => $previous ? DebugRedact($previous, $secrets, $depth + 1) : null,
-            ];
-        }
-
-        if ($value instanceof JsonSerializable) {
-            try {
-                return DebugRedact($value->jsonSerialize(), $secrets, $depth + 1);
-            } catch (Throwable) {
-                // fall through to the property dump
-            }
-        }
-
-        // (array) exposes protected ("\0*\0name") and private ("\0Class\0name")
-        // properties, unlike get_object_vars() called from outside the class.
-        $out = ['__class' => get_class($value)];
-        foreach ((array)$value as $k => $v) {
-            $name = is_string($k) && str_starts_with($k, "\0")
-                ? substr($k, strrpos($k, "\0") + 1)
-                : (string)$k;
-            if ($secrets) {
-                $name = strtr($name, $secrets);
-            }
-            $out[$name] = DebugRedact($v, $secrets, $depth + 1);
-        }
-        return $out;
-    }
-
-    if (is_resource($value) || gettype($value) === 'resource (closed)') {
-        return '[resource (' . get_resource_type($value) . ')]';
-    }
-
-    return $value; // int, float, bool, null
+    return ErrorHandler::Redact($value, $secrets, $depth);
 }
 
 /**

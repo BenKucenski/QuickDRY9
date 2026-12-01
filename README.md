@@ -129,6 +129,34 @@ JSON requests get a 401/403 instead of a redirect. Rules 1-4 run before the page
 
 Signed in means `models\CurrentUser::ID()` (or a static `CurrentUser::$id`) is non-zero; change that with `$web->SetSignedInCheck(fn() => ...)`. `$web->AccessDecision()` returns what the rules decide without acting on it. A project that already checks access in its own `Web` subclass keeps working, and the framework check runs as well.
 
+## Errors
+
+`Exception(...)`, `Debug(...)` and `Testing(...)` are short names for `QuickDRY\Utilities\ErrorHandler`. `ExceptionHandler::Init()` hooks PHP's error, exception and shutdown handlers and sends what they catch there too. When an error is reported, `ErrorHandler::Report()`:
+
+1. Replaces the value of every string constant with its name, so passwords and keys don't reach the log (`DEBUG_REDACT_SKIP` lists constants that are safe to show).
+2. Writes the request, session, arguments and backtrace as JSON to `DATA_FOLDER/logs/<code>.<hash>.txt`. `<code>` is what the user sees; `<hash>` is 32 random hex characters used for links. If `DATA_FOLDER` can't be used, the error goes to PHP's `error_log`.
+3. Emails it to `SMTP_DEBUG_EMAIL` when `SEND_DEBUG_EMAILS` is on.
+4. Dumps it to the screen when `CONST_OUTPUT_ERRORS` is on. Otherwise it runs `post_debug_handler()` if you define one, and shows "An Error Occurred: <code>".
+
+### Emailing a link instead of the report
+
+Set `DEBUG_ERROR_URL` to the page that should show an error, and the email holds a short summary and a link instead of the whole report:
+
+```php
+const DEBUG_ERROR_URL = 'https://example.com/admin/error';         // ...error?hash=<hash>
+const DEBUG_ERROR_URL = 'https://example.com/admin/error/{hash}';  // {hash} is replaced
+```
+
+That page is yours to write. Restrict it to admins (the report holds the request and session), then:
+
+```php
+use QuickDRY\Utilities\ErrorHandler;
+
+$report = ErrorHandler::Load($_GET['hash'] ?? ''); // decoded JSON, or null if the hash isn't valid or not found
+```
+
+If the report couldn't be saved to `DATA_FOLDER`, the email holds the full report, since a link would point at nothing.
+
 ## Security helpers
 
 - **Request verbs**: `QuickDRY.js` posts with a `verb` parameter (PUT, POST, DELETE, GET). On a GET request, `verb` can only pick a read-only handler (GET, FIND, HISTORY), so a link or `<img>` can't delete or save (`Web::ResolveVerb()`).
