@@ -29,8 +29,9 @@ use UnitEnum;
  *     If DATA_FOLDER can't be used, the error goes to PHP's error_log instead.
  *  3. If SEND_DEBUG_EMAILS is on, an email goes to SMTP_DEBUG_EMAIL:
  *     - by default the email holds the whole error report
- *     - if DEBUG_ERROR_URL is set, it holds a short summary and a link to
- *       that page with the hash instead (see Url() and Load())
+ *     - if DEBUG_ERROR_URL is set, it holds a short HTML summary (message,
+ *       where, request, time) and a button linking to that page with the
+ *       hash instead (see Url() and Load())
  *  4. If CONST_OUTPUT_ERRORS is on, the error is dumped to the screen.
  *     Otherwise post_debug_handler() runs (if the app defines it) and the
  *     user sees "An Error Occurred: <code>".
@@ -389,9 +390,13 @@ class ErrorHandler
 
         $subject = (defined('JS_ERROR') && JS_ERROR ? 'JS Error' : 'PHP Error') . ' ' . $code;
 
-        // A link only works if the report is in DATA_FOLDER to be found
+        // A link only works if the report is in DATA_FOLDER to be found.
+        // Mailer sends HTML, so the full report goes in a <pre> to keep its layout.
         $url  = $saved ? self::Url($hash) : null;
-        $body = $url !== null ? self::LinkBody($code, $url, $cleanArgs) : $data;
+        $body = $url !== null
+            ? self::LinkBody($code, $url, $cleanArgs)
+            : '<pre style="font-family:Consolas,Menlo,monospace;font-size:12px;white-space:pre-wrap;word-break:break-word">'
+                . htmlspecialchars($data, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</pre>';
 
         try {
             Mailer::Queue((string)SMTP_DEBUG_EMAIL, (string)SMTP_DEBUG_EMAIL, $subject, $body)->Send();
@@ -401,67 +406,96 @@ class ErrorHandler
     }
 
     /**
-     * Short email body for DEBUG_ERROR_URL: what failed, where, and the link.
-     * Built from the redacted arguments, so it holds no secrets either.
+     * Short HTML email body for DEBUG_ERROR_URL: what failed, where, and a
+     * button linking to the full report. Built from the redacted arguments,
+     * so it holds no secrets either. Inline styles only (email clients
+     * ignore <style> blocks).
      */
     private static function LinkBody(string $code, string $url, mixed $cleanArgs): string
     {
-        $lines = [
-            'Error: ' . $code,
-            'Time: ' . date('c'),
-        ];
+        $e = static fn(string $s): string => htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 
         $request = trim(($_SERVER['REQUEST_METHOD'] ?? '') . ' ' . ($_SERVER['HTTP_HOST'] ?? '') . ($_SERVER['REQUEST_URI'] ?? ''));
         if ($request === '' && !empty($_SERVER['argv'])) {
             $request = 'CLI: ' . implode(' ', (array)$_SERVER['argv']);
         }
+
+        [$message, $where] = self::Summary($cleanArgs);
+
+        $rows = [];
+        if ($where !== '') {
+            $rows['Where'] = $where;
+        }
         if ($request !== '') {
-            $lines[] = 'Request: ' . self::Redact($request, self::SecretValues());
+            $rows['Request'] = (string)self::Redact($request, self::SecretValues());
+        }
+        $rows['Time'] = date('M j, Y g:i:s A T');
+        $rows['Error'] = $code;
+
+        $title = defined('JS_ERROR') && JS_ERROR ? 'JS Error' : 'PHP Error';
+        $mono  = 'font-family:Consolas,Menlo,monospace;';
+
+        $html = '<div style="font-family:\'Segoe UI\',Arial,sans-serif;font-size:14px;color:#212529;max-width:680px">'
+            . '<h2 style="margin:0 0 12px;font-size:18px;color:#b02a37">' . $e($title) . '</h2>';
+
+        if ($message !== '') {
+            $html .= '<div style="' . $mono . 'font-size:13px;background:#f8d7da;color:#58151c;border-left:4px solid #b02a37;'
+                . 'padding:10px 12px;white-space:pre-wrap;word-break:break-word">' . $e($message) . '</div>';
         }
 
-        $summary = self::Summary($cleanArgs);
-        if ($summary !== '') {
-            $lines[] = 'Message: ' . $summary;
+        $html .= '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:14px 0 18px;font-size:13px">';
+        foreach ($rows as $label => $value) {
+            $html .= '<tr>'
+                . '<td style="color:#6c757d;padding:3px 16px 3px 0;vertical-align:top;white-space:nowrap">' . $e($label) . '</td>'
+                . '<td style="' . $mono . 'padding:3px 0;word-break:break-all">' . $e($value) . '</td>'
+                . '</tr>';
         }
+        $html .= '</table>';
 
-        $lines[] = '';
-        $lines[] = 'Details: ' . $url;
+        $html .= '<a href="' . $e($url) . '" style="display:inline-block;background:#0d6efd;color:#ffffff;text-decoration:none;'
+            . 'padding:10px 18px;border-radius:6px;font-weight:600">View Error Details</a>'
+            . '<p style="color:#6c757d;font-size:12px;margin:16px 0 0">Sign-in required. Link: '
+            . '<a href="' . $e($url) . '" style="color:#6c757d">' . $e($url) . '</a></p>'
+            . '</div>';
 
-        return implode("\n", $lines);
+        return $html;
     }
 
     /**
-     * The first message found in the (redacted) arguments, for the email.
+     * The first message found in the (redacted) arguments, and where it
+     * happened ("file:line", or '' when not known), for the email.
+     *
+     * @return array{0: string, 1: string}
      */
-    private static function Summary(mixed $value, int $depth = 0): string
+    private static function Summary(mixed $value, int $depth = 0): array
     {
         if ($depth > 4) {
-            return '';
+            return ['', ''];
         }
 
         if (is_string($value) && !in_array($value, ['Exception', 'Testing'], true)) {
-            return mb_strimwidth(trim($value), 0, 300, '...');
+            return [mb_strimwidth(trim($value), 0, 300, '...'), ''];
         }
 
         if (is_array($value)) {
             // A Throwable after Redact()
             if (isset($value['__class'], $value['message']) && is_string($value['message'])) {
-                $where = isset($value['file'], $value['line']) ? ' (' . $value['file'] . ':' . $value['line'] . ')' : '';
-                return $value['__class'] . ': ' . mb_strimwidth($value['message'], 0, 300, '...') . $where;
+                $where = isset($value['file'], $value['line']) ? $value['file'] . ':' . $value['line'] : '';
+                return [$value['__class'] . ': ' . mb_strimwidth($value['message'], 0, 300, '...'), (string)$where];
             }
             // An error_get_last() array from ExceptionHandler::Fatal()
             if (isset($value['message'], $value['file'], $value['line']) && is_string($value['message'])) {
-                return mb_strimwidth($value['message'], 0, 300, '...') . ' (' . $value['file'] . ':' . $value['line'] . ')';
+                return [mb_strimwidth($value['message'], 0, 300, '...'), $value['file'] . ':' . $value['line']];
             }
             foreach ($value as $v) {
                 $found = self::Summary($v, $depth + 1);
-                if ($found !== '') {
+                if ($found[0] !== '') {
                     return $found;
                 }
             }
         }
 
-        return '';
+        return ['', ''];
     }
 
     private static function NewHash(): string
