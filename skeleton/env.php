@@ -23,6 +23,16 @@ const CONST_HALT_ON_MISSING_PARAMS = true;
 // ('APP_*' matches a prefix, '*' turns redaction off entirely).
 // const DEBUG_REDACT_SKIP = ['SESSION_NAME', 'JS_VERSION'];
 
+// Email every error to SMTP_DEBUG_EMAIL (needs the SMTP_* settings).
+// const SEND_DEBUG_EMAILS = true;
+// const SMTP_DEBUG_EMAIL = 'you@example.com';
+
+// With this set, error emails hold a link to this page instead of the whole
+// report. The page calls QuickDRY\Utilities\ErrorHandler::Load($hash) to show
+// the error, and must only be open to admins. The hash is added as ?hash=...,
+// or put {hash} where it should go.
+// const DEBUG_ERROR_URL = 'https://example.com/admin/error';
+
 const JS_VERSION = 1;
 
 const MASTER_SECRET_KEY = null;

@@ -8,7 +8,8 @@ use JetBrains\PhpStorm\NoReturn;
 use Throwable;
 
 /**
- * Class ExceptionHandler
+ * Hooks PHP's error, exception and shutdown handlers (Init()) and sends
+ * what they catch to ErrorHandler, which logs, emails and shows it.
  */
 class ExceptionHandler
 {
@@ -25,7 +26,7 @@ class ExceptionHandler
             $e->getLine()
         );
 
-        Exception($e);
+        ErrorHandler::Exception($e);
     }
 
     /**
@@ -105,7 +106,7 @@ class ExceptionHandler
             (int)$error['line']
         );
 
-        Exception($error);
+        ErrorHandler::Exception($error);
     }
 
     /**
