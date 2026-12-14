@@ -8,19 +8,19 @@ namespace QuickDRY\Interfaces;
  */
 interface IAPIUserLog
 {
-    public ?string $client_id = null {
+    public ?string $client_id {
         get;
         set;
     }
-    public ?string $created_at = null {
+    public ?string $created_at {
         get;
         set;
     }
-    public ?string $remote_addr = null {
+    public ?string $remote_addr {
         get;
         set;
     }
-    public ?int $is_success = null {
+    public ?int $is_success {
         get;
         set;
     }

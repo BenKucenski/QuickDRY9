@@ -8,11 +8,11 @@ namespace QuickDRY\Interfaces;
  */
 interface IAPIUser
 {
-    public ?string $client_id = null {
+    public ?string $client_id {
         get;
         set;
     }
-    public ?string $email_address = null {
+    public ?string $email_address {
         get;
         set;
     }

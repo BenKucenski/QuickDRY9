@@ -8,11 +8,11 @@ namespace QuickDRY\Interfaces;
  */
 interface IEmailAttachment
 {
-    public ?string $FileName = null {
+    public ?string $FileName {
         get;
         set;
     }
-    public ?string $FileLocation = null {
+    public ?string $FileLocation {
         get;
         set;
     }
