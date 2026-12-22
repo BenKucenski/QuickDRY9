@@ -6,7 +6,9 @@ namespace QuickDRY\Connectors\mysql;
 /** DO NOT USE THIS CLASS DIRECTLY **/
 
 use Exception;
+use JsonSerializable;
 use mysqli;
+use QuickDRY\Connectors\ConnectionFailureTrait;
 use QuickDRY\Connectors\mssql\MSSQL_ForeignKey;
 use QuickDRY\Connectors\MySQL;
 use QuickDRY\Connectors\QueryExecuteResult;
@@ -18,8 +20,10 @@ use QuickDRY\Utilities\Metrics;
 /**
  * Class MySQL
  */
-class MySQL_Connection implements ISQLConnection
+class MySQL_Connection implements ISQLConnection, JsonSerializable
 {
+    use ConnectionFailureTrait;
+
     public ?bool $IgnoreDuplicateError = true;
 
     public static bool $use_log = false;
@@ -41,7 +45,12 @@ class MySQL_Connection implements ISQLConnection
      * @param string $pass
      * @param int|null $port
      */
-    public function __construct(string $host, string $user, string $pass, ?int $port = null)
+    public function __construct(
+        #[\SensitiveParameter] string $host,
+        #[\SensitiveParameter] string $user,
+        #[\SensitiveParameter] string $pass,
+        ?int $port = null
+    )
     {
         $this->DB_HOST = $host;
         $this->DB_USER = $user;
@@ -125,7 +134,8 @@ WHERE SCHEMA_NAME = :SCHEMA_NAME
                         , NULL
                         , NULL
                     );
-                    mysqli_real_connect(
+                    // @: with mysqli_report() off, the warning would print the user and host
+                    $connected = @mysqli_real_connect(
                         $con,
                         'p:' . $this->DB_HOST,
                         $this->DB_USER,
@@ -133,9 +143,9 @@ WHERE SCHEMA_NAME = :SCHEMA_NAME
                         $db_base,
                         $this->DB_PORT
                     );
-                    $this->db_conns[$db_base] = $con;
+                    $this->db_conns[$db_base] = $connected ? $con : false;
                 } else {
-                    $this->db_conns[$db_base] = mysqli_connect(
+                    $this->db_conns[$db_base] = @mysqli_connect(
                         'p:' . $this->DB_HOST,
                         $this->DB_USER,
                         $this->DB_PASS,
@@ -144,11 +154,11 @@ WHERE SCHEMA_NAME = :SCHEMA_NAME
                     );
                 }
                 if (!$this->db_conns[$db_base]) {
-                    Exception(['Could not connect', $this->DB_HOST, $this->DB_USER]);
+                    $this->ConnectFailed('MySQL', mysqli_connect_errno(), (string)mysqli_connect_error(), $db_base);
                 }
 
             } catch (Exception $e) {
-                die('Connect Error (' . mysqli_connect_errno() . ') ' . mysqli_connect_error() . PHP_EOL . print_r([$e->getMessage(), $this->DB_HOST, $this->DB_USER, md5($this->DB_PASS), $db_base], true));
+                $this->ConnectFailed('MySQL', $e->getCode(), $e->getMessage(), $db_base);
             }
         }
 

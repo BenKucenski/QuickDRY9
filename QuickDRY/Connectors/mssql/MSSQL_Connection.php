@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace QuickDRY\Connectors\mssql;
 
 use Exception;
+use JsonSerializable;
+use QuickDRY\Connectors\ConnectionFailureTrait;
 use QuickDRY\Connectors\MSSQL;
 use QuickDRY\Connectors\QueryExecuteResult;
 use QuickDRY\Interfaces\ISQLConnection;
@@ -16,8 +18,10 @@ use QuickDRY\Utilities\strongType;
 /**f
  * Class MSSQL_Connection
  */
-class MSSQL_Connection extends strongType implements ISQLConnection
+class MSSQL_Connection extends strongType implements ISQLConnection, JsonSerializable
 {
+    use ConnectionFailureTrait;
+
     public static array $log = [];
     public static bool $use_log = false;
     public static bool $keep_files = false;
@@ -44,7 +48,11 @@ class MSSQL_Connection extends strongType implements ISQLConnection
      * @param string $user
      * @param string $pass
      */
-    public function __construct(string $host, string $user, string $pass)
+    public function __construct(
+        #[\SensitiveParameter] string $host,
+        #[\SensitiveParameter] string $user,
+        #[\SensitiveParameter] string $pass
+    )
     {
         $this->DB_HOST = $host;
         $this->DB_USER = $user;
@@ -104,8 +112,6 @@ class MSSQL_Connection extends strongType implements ISQLConnection
     public function SetDatabase($db_base): void
     {
         $this->_LastConnection['database'] = $db_base;
-        $this->_LastConnection['DB_HOST'] = $this->DB_HOST;
-        $this->_LastConnection['UID'] = $this->DB_USER;
         $this->_LastConnection['error'] = '';
         $this->_LastConnection['reuse connection'] = '';
         $this->_LastConnection['_usesqlsrv'] = '';
@@ -139,9 +145,9 @@ class MSSQL_Connection extends strongType implements ISQLConnection
                     if (!function_exists('mssql_select_db')) {
                         exit('mssql_select_db');
                     }
-                    $this->db_conns[$db_base] = mssql_connect($this->DB_HOST, $this->DB_USER, $this->DB_PASS);
+                    $this->db_conns[$db_base] = @mssql_connect($this->DB_HOST, $this->DB_USER, $this->DB_PASS);
                     if (!$this->db_conns[$db_base]) {
-                        Exception(['Could not connect', $this->DB_HOST, $this->DB_USER]);
+                        $this->ConnectFailed('MSSQL', 0, (string)mssql_get_last_message(), (string)$db_base);
                     }
                     mssql_min_error_severity(1);
                     if ($db_base) {
@@ -169,14 +175,17 @@ class MSSQL_Connection extends strongType implements ISQLConnection
                             'CharacterSet'           => 'UTF-8'
                         ]);
                     }
+                    if (!$this->db_conns[$db_base]) {
+                        $errors = sqlsrv_errors();
+                        $this->ConnectFailed('MSSQL', $errors[0]['code'] ?? 0, print_r($errors, true), (string)$db_base);
+                    }
                     $error = print_r(sqlsrv_errors(), true);
                     if (isset($error['message']) && $error['message']) {
                         throw new Exception($error);
                     }
                 }
             } catch (Exception $e) {
-                // Log exception
-                Exception($e);
+                $this->ConnectFailed('MSSQL', $e->getCode(), $e->getMessage(), (string)$db_base);
             }
         }
 
