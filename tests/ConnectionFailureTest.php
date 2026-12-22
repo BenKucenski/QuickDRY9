@@ -7,8 +7,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * A failed database connection must not show the host, user or password (or a
- * hash of it). Connecting stops the request, so it runs in a child process.
+ * A failed database connection must say which server and database failed,
+ * without the user or password (or a hash of it). Visitors see only an error
+ * code. Connecting stops the request, so it runs in a child process.
  * The credentials are deliberately not constants, so ErrorHandler's redaction
  * of constants can't be what hides them.
  */
@@ -83,9 +84,46 @@ final class ConnectionFailureTest extends TestCase
             var_export(self::PASS, true),
             var_export(self::BASE, true),
         ));
+
+        // MSSQL connects straight to the database, so the report names it
+        $logs = glob($this->dataFolder . '/logs/*.txt') ?: [];
+        self::assertStringContainsString(self::BASE, (string)file_get_contents($logs[0]));
+    }
+
+    public function testReportNamesTheHostConstant(): void
+    {
+        if (!extension_loaded('mysqli')) {
+            self::markTestSkipped('ext-mysqli is not loaded');
+        }
+
+        // With several databases, the constant name says which one failed
+        [, $log] = $this->runFailure(false, "define('MYSQLB_HOST', '127.0.0.1');",
+            'new \QuickDRY\Connectors\mysql\MySQL_Connection(MYSQLB_HOST, \'user\', \'pass\', 1);');
+
+        self::assertStringContainsString('"host": "[MYSQLB_HOST]"', $log);
+        self::assertStringContainsString('"port": 1', $log);
+        self::assertStringContainsString('"database": "(none selected)"', $log);
     }
 
     private function assertNothingLeaks(bool $outputErrors, string $setup, string $body): void
+    {
+        [$output, $log] = $this->runFailure($outputErrors, $setup, $body);
+
+        self::assertStringContainsString(self::HOST, $log);
+        foreach ([self::USER, self::PASS, md5(self::PASS)] as $secret) {
+            self::assertStringNotContainsString($secret, $output, 'shown on screen');
+            self::assertStringNotContainsString($secret, $log, 'written to the error report');
+        }
+        if (!$outputErrors) {
+            self::assertStringNotContainsString(self::HOST, $output);
+            self::assertStringNotContainsString(self::BASE, $output);
+        }
+    }
+
+    /**
+     * @return array{0: string, 1: string} what was output, and the error report
+     */
+    private function runFailure(bool $outputErrors, string $setup, string $body): array
     {
         $bootstrap = var_export(__DIR__ . '/bootstrap.php', true);
         $folder = var_export($this->dataFolder, true);
@@ -119,10 +157,6 @@ final class ConnectionFailureTest extends TestCase
         self::assertStringContainsString($outputErrors ? 'Could not connect to the database' : 'An Error Occurred: ', $output);
         self::assertStringNotContainsString('NOT STOPPED', $output);
 
-        foreach ([self::HOST, self::USER, self::PASS, md5(self::PASS)] as $secret) {
-            self::assertStringNotContainsString($secret, $output, 'shown to the visitor');
-            self::assertStringNotContainsString($secret, $log, 'written to the error report');
-        }
-        self::assertStringNotContainsString(self::BASE, $outputErrors ? '' : $output);
+        return [$output, $log];
     }
 }
